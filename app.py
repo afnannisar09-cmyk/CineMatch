@@ -94,57 +94,83 @@ vectors = vectorizer.fit_transform(features)
 similarity = cosine_similarity(vectors)
 
 
-@st.cache_data(ttl=3600)
-def get_movie_details(title):
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_movie_details(title):
+    import time
+
+    title = title.strip()
+
+    movie_years = {
+        "Dream Girl": 2019,
+        "Drishyam": 2015,
+        "Interstellar": 2014,
+        "Inception": 2010,
+        "3 Idiots": 2009,
+        "The Dark Knight": 2008,
+        "The Dark Knight Rises": 2012,
+        "Tenet": 2020,
+        "The Batman": 2022
+    }
 
     url = "https://api.themoviedb.org/3/search/movie"
 
-    try:
-        api_key = st.secrets["TMDB_API_KEY"]
-    except Exception:
-        return {}
-
     params = {
-        "api_key": api_key,
+        "api_key": st.secrets["TMDB_API_KEY"],
         "query": title,
-        "include_adult": "false"
+        "include_adult": "false",
+        "language": "en-US"
     }
+
+    if title in movie_years:
+        params["year"] = movie_years[title]
 
     for attempt in range(3):
         try:
             response = requests.get(
                 url,
                 params=params,
-                timeout=6
+                timeout=15
             )
 
             response.raise_for_status()
             results = response.json().get("results", [])
 
-            if results:
-                movie = next(
-                    (m for m in results if m.get("poster_path")),
-                    results[0]
+            matches = [
+                m for m in results
+                if m.get("title", "").casefold().removeprefix("the ") == title.casefold().removeprefix("the ")
+                and m.get("poster_path")
+            ]
+
+            if matches:
+                movie = max(
+                    matches,
+                    key=lambda m: m.get("popularity", 0)
                 )
 
-                poster = movie.get("poster_path")
-
                 return {
-                    "poster": (
-                        "https://image.tmdb.org/t/p/w500" + poster
-                        if poster else ""
-                    ),
+                    "poster": "https://image.tmdb.org/t/p/w500"
+                    + movie["poster_path"],
                     "year": movie.get("release_date", "")[:4],
                     "rating": movie.get("vote_average", 0),
                     "overview": movie.get("overview", "")
                 }
 
-            return {}
-
         except requests.RequestException:
-            time.sleep(1)
+            pass
 
-    return {}
+        if attempt < 2:
+            time.sleep(2 ** attempt)
+
+    raise RuntimeError("Movie details unavailable")
+
+
+def get_movie_details(title):
+    try:
+        return fetch_movie_details(title)
+    except Exception:
+        return {}
+
 
 
 def movie_card(index, score=None):
